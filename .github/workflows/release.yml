@@ -1,0 +1,155 @@
+name: Release Scoop support
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: support-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHON_VERSION: '3.13'
+
+jobs:
+  plan:
+    if: github.event.deleted != true
+    runs-on: ubuntu-26.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Check scripts and workflows
+        run: |
+          python -m pip install ruff==0.16.10
+          ruff format --check scripts
+          ruff check scripts
+          python -m unittest discover -s scripts/tests
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - name: Select release builders
+        id: plan
+        run: |
+          PYTHONPATH=scripts python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          from target_catalog import HOSTS
+          builders = [{"runner": h["runner"], "host": h["rust_target"]} for h in HOSTS if "runner" in h]
+          print("matrix=" + json.dumps({"include": builders}))
+          PY
+
+  llvm:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install Linux build tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build
+      - name: Install macOS build tools
+        if: runner.os == 'macOS'
+        run: brew install cmake ninja
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: amd64
+      - name: Build patched LLVM, Clang and LLD
+        run: python scripts/build_release.py --part llvm --jobs 4
+      - uses: actions/upload-artifact@v7
+        with:
+          name: llvm-${{ matrix.host }}
+          path: dist/llvm-${{ matrix.host }}.tar.xz
+          if-no-files-found: error
+          compression-level: 0
+
+  libraries:
+    needs: [plan, llvm]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install Linux build tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang cmake ninja-build swig pkg-config \
+            liblzma-dev libncurses-dev musl-tools patch
+      - name: Install macOS build tools
+        if: runner.os == 'macOS'
+        run: brew install cmake ninja swig pkg-config
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: amd64
+      - name: Install Windows build tools
+        if: runner.os == 'Windows'
+        run: choco install swig --yes --no-progress
+      - uses: actions/download-artifact@v8
+        with:
+          name: llvm-${{ matrix.host }}
+          path: dist
+      - name: Build LLDB and the target libraries with the archived SDK
+        run: python scripts/build_release.py --part libraries --jobs 4
+      - name: Check relocated SDKs, LLDB Python and target archives
+        run: python scripts/smoke.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libraries-${{ matrix.host }}
+          path: |
+            dist/lldb-${{ matrix.host }}.tar.xz
+            dist/target-*.tar.xz
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: libraries
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish SDKs and checksums to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd dist
+          sha256sum *.tar.xz > SHA256SUMS
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true)
+          if [ -z "$draft" ]; then
+            gh release create "$TAG" --verify-tag --draft --generate-notes --title "Scoop support $TAG"
+          elif [ "$draft" != true ]; then
+            echo "Release $TAG is already published. Use a new tag." >&2
+            exit 1
+          fi
+          gh release upload "$TAG" *.tar.xz SHA256SUMS --clobber
+          gh release edit "$TAG" --draft=false

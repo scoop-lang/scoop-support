@@ -1,0 +1,128 @@
+llvm = "22.1.8"
+llvm_sha256 = "922f1817a0df7b1489272d18134ee0087a8b068828f87ac63b9861b1a9965888"
+llvm_mingw = "20260616"
+macos_host_minimum = "27.0.1"
+
+# Native build inputs projected from Scoop compiler/target-data/targets.toml and scripts/release.toml.
+
+[[hosts]]
+rust_target = "aarch64-apple-darwin"
+runner = "xcode-27"
+system = "Darwin"
+arch = "aarch64"
+machines = ["arm64", "aarch64"]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+
+[[hosts]]
+rust_target = "x86_64-apple-darwin"
+system = "Darwin"
+arch = "x86_64"
+machines = ["x86_64", "amd64"]
+targets = ["x86_64-apple-darwin"]
+
+[[hosts]]
+rust_target = "aarch64-unknown-linux-gnu"
+runner = "ubuntu-26.04-arm"
+system = "Linux"
+arch = "aarch64"
+machines = ["aarch64", "arm64"]
+targets = ["aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl"]
+
+[[hosts]]
+rust_target = "x86_64-unknown-linux-gnu"
+runner = "ubuntu-26.04"
+system = "Linux"
+arch = "x86_64"
+machines = ["x86_64", "amd64"]
+targets = ["x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"]
+
+[[hosts]]
+rust_target = "x86_64-pc-windows-gnullvm"
+runner = "windows-2025"
+system = "Windows"
+arch = "x86_64"
+machines = ["amd64", "x86_64"]
+targets = ["x86_64-pc-windows-msvc-ucrt", "x86_64-w64-windows-llvm-mingw-msvcrt", "x86_64-w64-windows-llvm-mingw-ucrt"]
+
+[targets.aarch64-apple-darwin]
+os = "darwin"
+arch = "aarch64"
+env = "none"
+native_rust_target = "aarch64-apple-darwin"
+native_environment = "Darwin"
+llvm_triple = "aarch64-apple-darwin"
+cpu = "generic"
+minimum_os = "15.0"
+
+[targets.x86_64-apple-darwin]
+os = "darwin"
+arch = "x86_64"
+env = "none"
+native_rust_target = "x86_64-apple-darwin"
+native_environment = "Darwin"
+llvm_triple = "x86_64-apple-darwin"
+cpu = "x86-64"
+minimum_os = "15.0"
+
+[targets.aarch64-unknown-linux-gnu]
+os = "linux"
+arch = "aarch64"
+env = "gnu"
+native_rust_target = "aarch64-unknown-linux-gnu"
+native_environment = "LinuxGnu"
+llvm_triple = "aarch64-unknown-linux-gnu"
+cpu = "generic"
+
+[targets.aarch64-unknown-linux-musl]
+os = "linux"
+arch = "aarch64"
+env = "musl"
+native_rust_target = "aarch64-unknown-linux-musl"
+native_environment = "LinuxMusl"
+llvm_triple = "aarch64-unknown-linux-musl"
+cpu = "generic"
+
+[targets.x86_64-unknown-linux-gnu]
+os = "linux"
+arch = "x86_64"
+env = "gnu"
+native_rust_target = "x86_64-unknown-linux-gnu"
+native_environment = "LinuxGnu"
+llvm_triple = "x86_64-unknown-linux-gnu"
+cpu = "x86-64"
+
+[targets.x86_64-unknown-linux-musl]
+os = "linux"
+arch = "x86_64"
+env = "musl"
+native_rust_target = "x86_64-unknown-linux-musl"
+native_environment = "LinuxMusl"
+llvm_triple = "x86_64-unknown-linux-musl"
+cpu = "x86-64"
+
+[targets.x86_64-pc-windows-msvc-ucrt]
+os = "windows"
+arch = "x86_64"
+env = "msvc-ucrt"
+native_rust_target = "x86_64-pc-windows-msvc"
+native_environment = "MicrosoftUcrt"
+llvm_triple = "x86_64-pc-windows-msvc"
+cpu = "x86-64"
+
+[targets.x86_64-w64-windows-llvm-mingw-msvcrt]
+os = "windows"
+arch = "x86_64"
+env = "llvm-mingw-msvcrt"
+native_rust_target = "x86_64-pc-windows-gnu"
+native_environment = "LlvmMingwMsvcrt"
+llvm_triple = "x86_64-w64-windows-gnu"
+cpu = "x86-64"
+
+[targets.x86_64-w64-windows-llvm-mingw-ucrt]
+os = "windows"
+arch = "x86_64"
+env = "llvm-mingw-ucrt"
+native_rust_target = "x86_64-pc-windows-gnullvm"
+native_environment = "LlvmMingwUcrt"
+llvm_triple = "x86_64-w64-windows-gnu"
+cpu = "x86-64"
