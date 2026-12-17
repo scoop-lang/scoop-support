@@ -143,7 +143,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           cd dist
-          sha256sum *.tar.xz > SHA256SUMS
+          sha256sum -- *.tar.xz > SHA256SUMS
           draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true)
           if [ -z "$draft" ]; then
             gh release create "$TAG" --verify-tag --draft --generate-notes --title "Scoop support $TAG"
@@ -151,5 +151,5 @@ jobs:
             echo "Release $TAG is already published. Use a new tag." >&2
             exit 1
           fi
-          gh release upload "$TAG" *.tar.xz SHA256SUMS --clobber
+          gh release upload "$TAG" ./*.tar.xz SHA256SUMS --clobber
           gh release edit "$TAG" --draft=false

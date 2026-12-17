@@ -53,6 +53,6 @@ python3 scripts/package_toolchain.py --target aarch64-apple-darwin
 
 ## 发布
 
-手动运行 Release Scoop support 可在四个宿主上构建并验证，仅上传 Actions artifacts。推送 `v*` 标签会在所有构建和烟测成功后发布 GitHub Release。标签按 LLVM 版本与补丁批次命名，例如 `v22.1.8-1`。补丁、目标库或 Python 版本变化时使用新标签。发布完成后，在 Scoop 的 `scripts/release.toml` 更新 `support_tag`，需要时同步 `llvm`、LLVM-MinGW 和 Python 配置。工具链的发布版本独立演进。
+手动运行 Release Scoop support 可在四个宿主上构建并验证，仅上传 Actions artifacts。推送 `v*` 标签会在所有构建和烟测成功后发布 GitHub Release。标签按 LLVM 版本与补丁批次命名，例如 `v22.1.8-2`。补丁、目标库或 Python 版本变化时使用新标签。发布完成后，在 Scoop 的 `scripts/release.toml` 更新 `support_tag`，需要时同步 `llvm`、LLVM-MinGW 和 Python 配置。工具链的发布版本独立演进。
 
 构建脚本沿用 Scoop 的 MIT 或 Apache-2.0 许可。LLVM 项目各组件的上游许可随二进制归档交付。
