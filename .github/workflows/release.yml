@@ -51,17 +51,28 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
+    container: &linux-image ${{ startsWith(matrix.runner, 'ubuntu-') && 'ubuntu:22.04' || '' }}
     timeout-minutes: 360
     steps:
+      - &linux-tools
+        name: Prepare the Ubuntu 22.04 build environment
+        if: runner.os == 'Linux'
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates git curl xz-utils build-essential clang cmake ninja-build \
+            python3 swig pkg-config liblzma-dev libncurses-dev musl-tools patch
+          # The runner maps /opt/hostedtoolcache to /__t. Use a container-local
+          # cache and keep the compiled-in Python prefix accessible inside it.
+          mkdir -p /opt/jammy-tools
+          ln -s /opt/jammy-tools /opt/hostedtoolcache
+          echo 'AGENT_TOOLSDIRECTORY=/opt/jammy-tools' >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - name: Install Linux build tools
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build
       - name: Install macOS build tools
         if: runner.os == 'macOS'
         run: brew install cmake ninja
@@ -84,20 +95,16 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
+    container: *linux-image
     timeout-minutes: 360
     steps:
+      - *linux-tools
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - name: Install Linux build tools
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential clang cmake ninja-build swig pkg-config \
-            liblzma-dev libncurses-dev musl-tools patch
       - name: Install macOS build tools
         if: runner.os == 'macOS'
         run: brew install cmake ninja swig pkg-config
