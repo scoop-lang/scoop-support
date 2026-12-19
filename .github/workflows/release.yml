@@ -62,8 +62,11 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates git curl xz-utils build-essential clang cmake ninja-build \
             python3 swig pkg-config liblzma-dev libncurses-dev musl-tools patch
-          # Avoid picking up Python binaries built for the runner's newer glibc.
-          echo 'AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache' >> "$GITHUB_ENV"
+          # The runner maps /opt/hostedtoolcache to /__t. Use a container-local
+          # cache and keep the compiled-in Python prefix accessible inside it.
+          mkdir -p /opt/jammy-tools
+          ln -s /opt/jammy-tools /opt/hostedtoolcache
+          echo 'AGENT_TOOLSDIRECTORY=/opt/jammy-tools' >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
