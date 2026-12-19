@@ -51,8 +51,12 @@ python3 scripts/package_toolchain.py --target aarch64-apple-darwin
 
 上例适用于 Apple Silicon。其他环境的原生 SDK、目标选择及打包参数见 [Scoop 维护说明](https://github.com/scoop-lang/scoop/blob/main/scripts/README.md)。
 
+## Linux 构建环境
+
+x86_64 和 AArch64 的两个构建阶段都在 Ubuntu 22.04 容器中运行。LLVM、LLDB、Python 绑定和目标归档使用同一代系统头文件和库。容器内单独安装适用于 22.04 的 CPython 3.13，避免复用较新 runner 的解释器。Scoop 打包时也需要使用 22.04 的 Python 和共享库。
+
 ## 发布
 
-手动运行 Release Scoop support 可在四个宿主上构建并验证，仅上传 Actions artifacts。推送 `v*` 标签会在所有构建和烟测成功后发布 GitHub Release。标签按 LLVM 版本与补丁批次命名，例如 `v22.1.8-2`。补丁、目标库或 Python 版本变化时使用新标签。发布完成后，在 Scoop 的 `scripts/release.toml` 更新 `support_tag`，需要时同步 `llvm`、LLVM-MinGW 和 Python 配置。工具链的发布版本独立演进。
+手动运行 Release Scoop support 可在四个宿主上构建并验证，仅上传 Actions artifacts。推送 `v*` 标签会在所有构建和烟测成功后发布 GitHub Release。标签按 LLVM 版本与补丁批次命名，例如 `v22.1.8-3`。补丁、构建基线、目标库或 Python 版本变化时使用新标签。发布完成后，在 Scoop 的 `scripts/release.toml` 更新 `support_tag`，需要时同步 `llvm`、LLVM-MinGW 和 Python 配置。工具链的发布版本独立演进。
 
 构建脚本沿用 Scoop 的 MIT 或 Apache-2.0 许可。LLVM 项目各组件的上游许可随二进制归档交付。
