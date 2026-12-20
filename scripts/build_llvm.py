@@ -52,6 +52,7 @@ TOOLS = (
     "lld",
     "lld-link",
     "ld.lld",
+    "wasm-ld",
     "llvm-ar",
     "llvm-ranlib",
     "llvm-readobj",
@@ -134,7 +135,7 @@ def configure(source, build, prefix, cc, cxx, host, release):
                 *(
                     tool
                     for tool in host_tools(host_configuration["system"])
-                    if tool not in ("clang++", "clang-cl", "lld-link", "ld.lld")
+                    if tool not in ("clang++", "clang-cl", "lld-link", "ld.lld", "wasm-ld")
                 ),
             )
         ),

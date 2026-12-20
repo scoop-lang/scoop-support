@@ -24,7 +24,7 @@ class LlvmPatchTests(unittest.TestCase):
             self.assertTrue(target["llvm_triple"])
 
     def test_build_components_follow_current_catalog_architectures(self):
-        self.assertEqual(llvm_target_components(), ("AArch64", "X86"))
+        self.assertEqual(llvm_target_components(), ("AArch64", "X86", "ARM", "WebAssembly"))
         self.assertEqual(
             llvm_target_components(({"arch": "x86_64"}, {"arch": "x86_64"}, {"arch": "aarch64"})),
             ("X86", "AArch64"),

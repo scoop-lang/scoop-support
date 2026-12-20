@@ -5,6 +5,15 @@ macos_host_minimum = "27.0.1"
 
 # Native build inputs projected from Scoop compiler/target-data/targets.toml and scripts/release.toml.
 
+# Cross-compilation backends without a target runtime archive.
+[llvm_cross_targets.armv7-unknown-linux-gnueabihf]
+arch = "armv7"
+llvm_triple = "armv7-unknown-linux-gnueabihf"
+
+[llvm_cross_targets.wasm32-wasip1]
+arch = "wasm32"
+llvm_triple = "wasm32-unknown-wasip1"
+
 [[hosts]]
 rust_target = "aarch64-apple-darwin"
 runner = "xcode-27"

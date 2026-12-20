@@ -16,12 +16,19 @@ PROFILING_TARGETS = tuple(
     if target["os"] in ("darwin", "windows") or target["arch"] == "x86_64"
 )
 WINDOWS_TARGETS = tuple(name for name, target in TARGETS.items() if target["os"] == "windows")
-_LLVM_COMPONENT_BY_ARCH = {"aarch64": "AArch64", "x86_64": "X86"}
+LLVM_CROSS_TARGETS = RELEASE["llvm_cross_targets"]
+_LLVM_COMPONENT_BY_ARCH = {
+    "aarch64": "AArch64",
+    "x86_64": "X86",
+    "armv7": "ARM",
+    "wasm32": "WebAssembly",
+}
 
 
 def llvm_target_components(targets=None):
     """Return LLVM build components for the architectures used by current targets."""
-    targets = TARGETS.values() if targets is None else targets
+    if targets is None:
+        targets = (*TARGETS.values(), *LLVM_CROSS_TARGETS.values())
     components = []
     for target in targets:
         architecture = target["arch"]

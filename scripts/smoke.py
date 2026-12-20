@@ -12,13 +12,41 @@ from pathlib import Path
 
 from build_llvm import VERSION, host_tools
 from build_support import ROOT
-from target_catalog import PROFILING_TARGETS, TARGETS, current_host, linux_compiler_builtins
+from target_catalog import (
+    LLVM_CROSS_TARGETS,
+    PROFILING_TARGETS,
+    TARGETS,
+    current_host,
+    linux_compiler_builtins,
+)
 
 
 def unpack(dist, name, directory):
     with tarfile.open(dist / f"{name}.tar.xz") as package:
         package.extractall(directory, filter="data")
     return directory
+
+
+def check_cross_targets(llvm, root, suffix):
+    """Exercise the packaged Clang and LLD without requiring a target C sysroot."""
+    source = root / "entry.c"
+    source.write_text("void _start(void) {}\n")
+    for name, target in LLVM_CROSS_TARGETS.items():
+        subprocess.run(
+            [
+                llvm / "bin" / ("clang" + suffix),
+                "--target=" + target["llvm_triple"],
+                "-fuse-ld=lld",
+                "-nostdlib",
+                "-Wl,--entry=_start",
+                "-Wl,--fatal-warnings",
+                source,
+                "-o",
+                root / name,
+            ],
+            check=True,
+        )
+        print(f"{name}: compiled and linked")
 
 
 def check(dist, host, root):
@@ -37,6 +65,7 @@ def check(dist, host, root):
     if version != VERSION or include.resolve() != (llvm / "include").resolve():
         raise ValueError(f"Unexpected LLVM {version} headers at {include}")
     subprocess.run([llvm / "bin" / ("clang" + suffix), "--version"], check=True)
+    check_cross_targets(llvm, root, suffix)
     for tool in (
         "lldb-dap",
         "lldb-argdumper",

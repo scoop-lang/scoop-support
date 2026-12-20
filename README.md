@@ -12,6 +12,8 @@
 | `lldb-<host>.tar.xz` | LLDB、lldb-dap、原生调试辅助程序、动态库、Python 绑定、`python-version.txt` 和许可 |
 | `target-<triple>.tar.xz` | 目标所需的 `unwind/` 和／或 `profile/`，含头文件、静态库与许可 |
 
+每个宿主的 LLVM SDK 都包含 AArch64、X86、ARM 和 WebAssembly 后端。ARMv7 Linux 硬浮点和 wasm32 WASI Preview 1 分别使用 `ld.lld` 和 `wasm-ld`。这两个交叉目标只在 `scripts/release.toml` 的 `llvm_cross_targets` 中声明，目标 C sysroot 由调用方提供，无需为它们发布下表中的运行库归档。
+
 同一宿主的 LLVM 和 LLDB 分别解包到相邻的 `llvm/` 和 `lldb/`。发布作业使用 CPython 3.13。Scoop 打包时提供匹配主次版本的解释器、标准库及原生模块，并收集运行时依赖。Windows 运行开发版 LLDB 时应把 `llvm/bin` 和 Python 安装目录放入 PATH。
 
 | 构建宿主 | 目标归档 | 静态库 |
@@ -35,7 +37,7 @@ python3 scripts/smoke.py
 
 默认从固定上游地址获取原始归档。可用 `--download-dir` 或 `SCOOP_DOWNLOAD_DIR` 复用下载缓存，已有的 `llvm-project-22.1.8.src.tar.xz` 直接放在其下。源码展开、打补丁和增量编译都在 `--work-dir`（默认 `tmp/`）中完成，归档写入 `--output-dir`（默认 `dist/`）。musl 头文件可用 `--musl-include` 指定。
 
-单独执行 `--part llvm` 可先生成宿主 SDK。后续在同类宿主用 `--part libraries` 从输出目录读取这个 SDK，构建 LLDB 和该宿主负责的目标库。用 `python3 scripts/smoke.py --dist 目录` 在新目录解包，运行 llvm-config、Clang、LLDB Python 并读取目标静态库。
+单独执行 `--part llvm` 可先生成宿主 SDK。后续在同类宿主用 `--part libraries` 从输出目录读取这个 SDK，构建 LLDB 和该宿主负责的目标库。用 `python3 scripts/smoke.py --dist 目录` 在新目录解包，运行 llvm-config、Clang、LLDB Python 并读取目标静态库。烟测还会用解包后的 Clang 和 LLD 为两个交叉目标编译并链接独立的入口函数，不依赖目标 C sysroot。
 
 从相邻的 Scoop 仓库使用本地产物：
 
