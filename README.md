@@ -1,6 +1,6 @@
 # Scoop Support
 
-这里维护 [Scoop](https://github.com/scoop-lang/scoop) 工具链使用的 LLVM 22.1.8、Clang、LLD、LLDB、libunwind 和 compiler-rt。[补丁说明](patches/README.md) · [构建配置](scripts/release.toml) · [发布工作流](.github/workflows/release.yml)
+这里维护 [Scoop](https://github.com/scoop-lang/scoop) 工具链使用的 LLVM 23.1.8、Clang、LLD、LLDB、libunwind 和 compiler-rt。[补丁说明](patches/README.md) · [构建配置](scripts/release.toml) · [发布工作流](.github/workflows/release.yml)
 
 ## 发布内容
 
@@ -12,7 +12,7 @@
 | `lldb-<host>.tar.xz` | LLDB、lldb-dap、原生调试辅助程序、动态库、Python 绑定、`python-version.txt` 和许可 |
 | `target-<triple>.tar.xz` | 目标所需的 `unwind/` 和／或 `profile/`，含头文件、静态库与许可 |
 
-每个宿主的 LLVM SDK 都包含 AArch64、X86、ARM 和 WebAssembly 后端。ARMv7 Linux 硬浮点和 wasm32 WASI Preview 1 分别使用 `ld.lld` 和 `wasm-ld`。这两个交叉目标只在 `scripts/release.toml` 的 `llvm_cross_targets` 中声明，目标 C sysroot 由调用方提供，无需为它们发布下表中的运行库归档。
+每个宿主的 LLVM SDK 都包含 AArch64、X86、ARM 和 WebAssembly 后端。ARMv7 Linux GNU 和 musl 硬浮点使用 `ld.lld`。WASI P1 使用 `wasm-ld`，P2 和 P3 使用与 wasi-sdk 35 配套的 `wasm-component-ld 0.5.31` 和同包的 `wasm-ld`。这五个交叉目标只在 `scripts/release.toml` 的 `llvm_cross_targets` 中声明，目标 C sysroot 由调用方提供，无需为它们发布下表中的运行库归档。
 
 同一宿主的 LLVM 和 LLDB 分别解包到相邻的 `llvm/` 和 `lldb/`。发布作业使用 CPython 3.13。Scoop 打包时提供匹配主次版本的解释器、标准库及原生模块，并收集运行时依赖。Windows 运行开发版 LLDB 时应把 `llvm/bin` 和 Python 安装目录放入 PATH。
 
@@ -35,18 +35,18 @@ python3 scripts/build_release.py --jobs 4
 python3 scripts/smoke.py
 ```
 
-默认从固定上游地址获取原始归档。可用 `--download-dir` 或 `SCOOP_DOWNLOAD_DIR` 复用下载缓存，已有的 `llvm-project-22.1.8.src.tar.xz` 直接放在其下。源码展开、打补丁和增量编译都在 `--work-dir`（默认 `tmp/`）中完成，归档写入 `--output-dir`（默认 `dist/`）。musl 头文件可用 `--musl-include` 指定。
+默认从固定上游地址获取原始归档。可用 `--download-dir` 或 `SCOOP_DOWNLOAD_DIR` 复用下载缓存，已有的 `llvm-project-23.1.8.src.tar.xz` 直接放在其下。源码展开、打补丁和增量编译都在 `--work-dir`（默认 `tmp/`）中完成，归档写入 `--output-dir`（默认 `dist/`）。musl 头文件可用 `--musl-include` 指定。
 
-单独执行 `--part llvm` 可先生成宿主 SDK。后续在同类宿主用 `--part libraries` 从输出目录读取这个 SDK，构建 LLDB 和该宿主负责的目标库。用 `python3 scripts/smoke.py --dist 目录` 在新目录解包，运行 llvm-config、Clang、LLDB Python 并读取目标静态库。烟测还会用解包后的 Clang 和 LLD 为两个交叉目标编译并链接独立的入口函数，不依赖目标 C sysroot。
+单独执行 `--part llvm` 可先生成宿主 SDK。后续在同类宿主用 `--part libraries` 从输出目录读取这个 SDK，构建 LLDB 和该宿主负责的目标库。用 `python3 scripts/smoke.py --dist 目录` 在新目录解包，运行 llvm-config、Clang、LLDB Python 并读取目标静态库。烟测用解包后的 Clang、LLD 及组件链接器检查两种 ARM 硬浮点 ELF 和三种 WASI 命令。WASI 测试使用固定 SDK 35 中的头文件及目标库。
 
 从相邻的 Scoop 仓库使用本地产物：
 
 ```sh
 cd ../scoop
 export SCOOP_SUPPORT_DIR="$PWD/../scoop-support/dist"
-LLVM_SYS_221_PREFIX=$(python3 scripts/prepare_support.py)
-export LLVM_SYS_221_PREFIX
-export RUSTFLAGS="-C link-arg=-Wl,-rpath,$LLVM_SYS_221_PREFIX/lib"
+LLVM_SYS_231_PREFIX=$(python3 scripts/prepare_support.py)
+export LLVM_SYS_231_PREFIX
+export RUSTFLAGS="-C link-arg=-Wl,-rpath,$LLVM_SYS_231_PREFIX/lib"
 python3 scripts/checkout_libraries.py --only base
 python3 scripts/package_toolchain.py --target aarch64-apple-darwin
 ```
@@ -59,6 +59,6 @@ x86_64 和 AArch64 的两个构建阶段都在 Ubuntu 22.04 容器中运行。LL
 
 ## 发布
 
-手动运行 Release Scoop support 可在四个宿主上构建并验证，仅上传 Actions artifacts。推送 `v*` 标签会在所有构建和烟测成功后发布 GitHub Release。标签按 LLVM 版本与补丁批次命名，例如 `v22.1.8-3`。补丁、构建基线、目标库或 Python 版本变化时使用新标签。发布完成后，在 Scoop 的 `scripts/release.toml` 更新 `support_tag`，需要时同步 `llvm`、LLVM-MinGW 和 Python 配置。工具链的发布版本独立演进。
+PR 及手动运行 Release Scoop support 均可在四个宿主上构建并验证，仅上传 Actions artifacts。推送 `v*` 标签会在所有构建和烟测成功后发布 GitHub Release。标签按 LLVM 版本与补丁批次命名，例如 `v23.1.8-1`。补丁、构建基线、目标库或 Python 版本变化时使用新标签。发布完成后，在 Scoop 的 `scripts/release.toml` 更新 `support_tag`，需要时同步 `llvm`、LLVM-MinGW 和 Python 配置。工具链的发布版本独立演进。
 
 构建脚本沿用 Scoop 的 MIT 或 Apache-2.0 许可。LLVM 项目各组件的上游许可随二进制归档交付。

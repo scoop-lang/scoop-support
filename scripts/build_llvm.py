@@ -36,7 +36,6 @@ SOURCE_PATCHES = (
     PATCH_DIR / "llvm-dsymutil-section-relocations.patch",
     PATCH_DIR / "llvm-byval-debug-values.patch",
     PATCH_DIR / "llvm-landingpad-debug-values.patch",
-    PATCH_DIR / "llvm-aarch64-dwarf-tls.patch",
     PATCH_DIR / "lld-readonly-output-section.patch",
 )
 SOURCE_PARTS = ("llvm", "clang", "lld", "cmake", "third-party")
@@ -66,7 +65,7 @@ TOOLS = (
     "llvm-profdata",
 )
 WINDOWS_RUNTIME_DLLS = ("libc++.dll", "libunwind.dll")
-SDK_LIBRARIES = ("LLVMDemangle", "LLVMSupport", "LLVMTableGen", "LLVMDebuginfod")
+SDK_LIBRARIES = ("LLVMDemangle", "LLVMSupport", "LLVMTableGen", "LLVMDebuginfod", "LLVMHTTP")
 
 
 def patch_sources(source):

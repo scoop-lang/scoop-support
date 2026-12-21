@@ -1,6 +1,6 @@
 --- a/libunwind/CMakeLists.txt
 +++ b/libunwind/CMakeLists.txt
-@@ -24,7 +24,9 @@
+@@ -32,7 +32,9 @@
  include(GNUInstallDirs)
  include(CheckSymbolExists)
  
@@ -11,7 +11,7 @@
    message(FATAL_ERROR "Libunwind doesn't build for MSVC targets, and that is almost certainly not what you want to do "
                        "anyway since libunwind is tied to the Itanium C++ ABI, and MSVC targets must use the MS C++ ABI.")
  endif()
-@@ -97,6 +99,16 @@
+@@ -105,6 +107,16 @@
    message(FATAL_ERROR "libunwind must be built as either a shared or static library.")
  endif()
  
@@ -28,7 +28,7 @@
  if (LIBUNWIND_ENABLE_CET AND MSVC)
    message(FATAL_ERROR "libunwind CET support is not available for MSVC!")
  endif()
-@@ -253,6 +265,11 @@
+@@ -275,6 +287,11 @@
  add_cxx_compile_flags_if_supported(-fno-exceptions)
  add_cxx_compile_flags_if_supported(-fno-rtti)
  
@@ -53,16 +53,7 @@
  
  set(LIBUNWIND_ASM_SOURCES
      UnwindRegistersRestore.S
-@@ -127,7 +131,7 @@
- # Build the shared library.
- add_library(unwind_shared_objects OBJECT EXCLUDE_FROM_ALL ${LIBUNWIND_SOURCES} ${LIBUNWIND_HEADERS})
- cxx_add_warning_flags(unwind_shared_objects ${LIBUNWIND_ENABLE_WERROR} ${LIBUNWIND_ENABLE_PEDANTIC})
--if(CMAKE_C_COMPILER_ID STREQUAL MSVC)
-+if(CMAKE_C_COMPILER_ID STREQUAL MSVC OR LIBUNWIND_ENABLE_MSVC_SEH)
-   target_compile_options(unwind_shared_objects PRIVATE /GR-)
- else()
-   target_compile_options(unwind_shared_objects PRIVATE -fno-rtti)
-@@ -162,7 +166,7 @@
+@@ -164,7 +168,7 @@
  # Build the static library.
  add_library(unwind_static_objects OBJECT EXCLUDE_FROM_ALL ${LIBUNWIND_SOURCES} ${LIBUNWIND_HEADERS})
  cxx_add_warning_flags(unwind_static_objects ${LIBUNWIND_ENABLE_WERROR} ${LIBUNWIND_ENABLE_PEDANTIC})

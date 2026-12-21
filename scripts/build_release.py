@@ -9,8 +9,9 @@ import tarfile
 from pathlib import Path
 
 from build_support import ROOT, build_lock
+from check_backend import check_codegen
 from download_support import download_directory
-from inputs import prepare_llvm, prepare_mingw
+from inputs import install_component_ld, prepare_llvm, prepare_mingw
 from target_catalog import PROFILING_TARGETS, TARGETS, current_host, linux_compiler_builtins
 
 
@@ -128,6 +129,8 @@ def build(host, work, args):
     sdk_archive = args.output_dir / f"llvm-{triple}.tar.xz"
     if args.part != "libraries":
         run("build_llvm.py", *common, "--build-dir", work / "llvm", "--prefix", llvm, env=env)
+        check_codegen(source, llvm)
+        install_component_ld(downloads, llvm, host)
         archive(sdk_archive, sdk_files(source, llvm, "llvm", system))
     if args.part == "llvm":
         return

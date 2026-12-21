@@ -12,9 +12,12 @@ from pathlib import Path
 
 from build_llvm import VERSION, host_tools
 from build_support import ROOT
+from download_support import download_directory
+from inputs import wasi_test_sdk
 from target_catalog import (
     LLVM_CROSS_TARGETS,
     PROFILING_TARGETS,
+    RELEASE,
     TARGETS,
     current_host,
     linux_compiler_builtins,
@@ -28,25 +31,98 @@ def unpack(dist, name, directory):
 
 
 def check_cross_targets(llvm, root, suffix):
-    """Exercise the packaged Clang and LLD without requiring a target C sysroot."""
+    tools = llvm / "bin"
+    clang = tools / ("clang" + suffix)
+    component_ld = tools / ("wasm-component-ld" + suffix)
+    version = subprocess.check_output([component_ld, "--version"], text=True).strip()
+    if version != "wasm-component-ld " + RELEASE["component_ld"]:
+        raise ValueError(f"unexpected component linker {version}")
+    sdk = wasi_test_sdk(download_directory(), root)
     source = root / "entry.c"
-    source.write_text("void _start(void) {}\n")
     for name, target in LLVM_CROSS_TARGETS.items():
+        output = root / name
+        args = [clang, "--target=" + target["llvm_triple"], "-Wl,--fatal-warnings"]
+        arm = target["arch"] == "armv7"
+        if arm:
+            source.write_text("double f(double x) { return x+1; } void _start(void) {}\n")
+            args.extend(
+                [
+                    "-ffreestanding",
+                    "-mfpu=vfpv3-d16",
+                    "-mfloat-abi=hard",
+                    "-march=armv7-a",
+                    "-nostdlib",
+                    "-Wl,--entry=_start",
+                    "--ld-path=" + str(tools / ("ld.lld" + suffix)),
+                ]
+            )
+        else:
+            source.write_text('#include <stdio.h>\nint main(void) { return puts("Scoop") < 0; }\n')
+            args.extend(
+                [
+                    "--sysroot=" + str(sdk / "share/wasi-sysroot"),
+                    "-resource-dir=" + str(sdk / "lib/clang" / VERSION.split(".")[0]),
+                ]
+            )
+        subprocess.run([*args, source, "-o", output], check=True)
+        data = output.read_bytes()
+        if arm:
+            if (
+                data[:6] != b"\x7fELF\x01\x01"
+                or data[18:20] != b"\x28\x00"
+                or int.from_bytes(data[36:40], "little") & 0xFF000400 != 0x05000400
+            ):
+                raise ValueError(f"expected ELF32 ARM EABI5 hard float for {name}")
+        elif name.endswith("p1"):
+            if data[:8] != b"\0asm\x01\0\0\0" or b"_start" not in data:
+                raise ValueError(f"missing WASI core command for {name}")
+        elif data[:8] != b"\0asm\x0d\0\x01\0" or f"wasi:cli/run@0.{name[-1]}.".encode() not in data:
+            raise ValueError(f"wrong component command for {name}")
+        print(f"{name}: compiled and linked")
+
+    source.write_text('int table __attribute__((section(".table"))) = 1; void _start(void) {}\n')
+    layout = root / "layout.ld"
+    layout.write_text("SECTIONS { .ro (READONLY) : { *(.table) } }\n")
+    obj = root / "table.o"
+    elf = root / "table.elf"
+    subprocess.run([clang, "--target=x86_64-linux-musl", "-c", source, "-o", obj], check=True)
+    subprocess.run(
+        [tools / ("ld.lld" + suffix), "-static", "-T", layout, obj, "-o", elf], check=True
+    )
+    sections = subprocess.check_output(
+        [tools / ("llvm-readobj" + suffix), "--sections", elf], text=True
+    )
+    table = next(part for part in sections.split("Section {") if "Name: .ro " in part)
+    if "SHF_WRITE" in table or "SHF_ALLOC" not in table:
+        raise ValueError("static ELF metadata must be read-only")
+
+    source.write_text("_Thread_local int counter; int read_counter(void) {return counter;}\n")
+    for triple in ("aarch64-unknown-linux-gnu", "aarch64-unknown-linux-ohos"):
+        obj = root / (triple + ".o")
         subprocess.run(
             [
-                llvm / "bin" / ("clang" + suffix),
-                "--target=" + target["llvm_triple"],
-                "-fuse-ld=lld",
-                "-nostdlib",
-                "-Wl,--entry=_start",
-                "-Wl,--fatal-warnings",
+                clang,
+                "--target=" + triple,
+                "-g",
+                "-fPIC",
+                "-fno-emulated-tls",
+                "-mllvm",
+                "-aarch64-emit-debug-tls-location",
+                "-c",
                 source,
                 "-o",
-                root / name,
+                obj,
             ],
             check=True,
         )
-        print(f"{name}: compiled and linked")
+        relocs = subprocess.check_output(
+            [tools / ("llvm-readobj" + suffix), "--relocations", obj], text=True
+        )
+        if "R_AARCH64_TLS_DTPREL64" not in relocs:
+            raise ValueError(f"missing DWARF TLS relocation for {triple}")
+        subprocess.run(
+            [tools / ("ld.lld" + suffix), "-shared", obj, "-o", root / (triple + ".so")], check=True
+        )
 
 
 def check(dist, host, root):

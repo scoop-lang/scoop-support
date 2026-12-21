@@ -1,7 +1,20 @@
-llvm = "22.1.8"
-llvm_sha256 = "922f1817a0df7b1489272d18134ee0087a8b068828f87ac63b9861b1a9965888"
-llvm_mingw = "20260616"
+llvm = "23.1.8"
+llvm_sha256 = "3c29e3e3f31b01df916fabbbf3590bb1901e6e88f96daa1891f9722a33916433"
+wasi_sdk = "35.0"
+llvm_mingw = "20261215"
 macos_host_minimum = "27.0.1"
+
+# wasm-component-ld shipped by wasi-sdk 35.0. The smoke test only uses the
+# platform-independent C headers, CRT and libraries from the Linux SDK.
+wasi_sdk_sha256 = "92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72"
+component_ld = "0.5.31"
+
+[component_ld_sha256]
+aarch64-linux = "d137ce38db694da31076deecd77670b4606bcc7c714b6b0ebe52abdcc14accef"
+aarch64-macos = "67657eaf18f10dc8971acbfdeca32d0b22607e7702817e0f0628e80e5cd26a54"
+x86_64-linux = "354e5ae28d11841334db2be71c3859347fdc1099d7546a6773d6ed6db0e2bf5b"
+x86_64-macos = "47937e70d8179db18021aa229e7f95eb40bf1f79f0a56bb8187c9c6af070787a"
+x86_64-windows = "8ac841bcd587aba34fe299675a1a7fa8d5d683ee73d25c7323589b7b8de5ef27"
 
 # Native build inputs projected from Scoop compiler/target-data/targets.toml and scripts/release.toml.
 
@@ -10,9 +23,21 @@ macos_host_minimum = "27.0.1"
 arch = "armv7"
 llvm_triple = "armv7-unknown-linux-gnueabihf"
 
+[llvm_cross_targets.armv7-unknown-linux-musleabihf]
+arch = "armv7"
+llvm_triple = "armv7-unknown-linux-musleabihf"
+
 [llvm_cross_targets.wasm32-wasip1]
 arch = "wasm32"
 llvm_triple = "wasm32-unknown-wasip1"
+
+[llvm_cross_targets.wasm32-wasip2]
+arch = "wasm32"
+llvm_triple = "wasm32-unknown-wasip2"
+
+[llvm_cross_targets.wasm32-wasip3]
+arch = "wasm32"
+llvm_triple = "wasm32-unknown-wasip3"
 
 [[hosts]]
 rust_target = "aarch64-apple-darwin"
