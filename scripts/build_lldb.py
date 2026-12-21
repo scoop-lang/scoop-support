@@ -123,6 +123,12 @@ def configure(source, build, prefix, llvm, python, host, release, cc, cxx):
                 # LLDB 23 relies on MSVC pragma autolinking for the limited API.
                 # MinGW needs the explicit import library for the bundled CPython.
                 "LLDB_ENABLE_PYTHON_LIMITED_API": "OFF",
+                # MinGW guesses libpython3.13.dll, but our Windows SDK uses
+                # python.org's CPython. Keep the DLL name relocatable.
+                "LLDB_PYTHON_RUNTIME_LIBRARY_BUILD_PATH": subprocess.check_output(
+                    [python, "-c", "import sys; print('python%d%d.dll' % sys.version_info[:2])"],
+                    text=True,
+                ).strip(),
                 "LLDB_PYTHON_EXT_SUFFIX": ".pyd",
             }
         )

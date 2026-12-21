@@ -1,4 +1,4 @@
-"""Check incremental LLDB rebuilds when an applied source patch changes."""
+"""Check incremental LLDB rebuilds and relocatable Python bindings."""
 
 import os
 import platform
@@ -40,6 +40,22 @@ class LldbBuildTests(unittest.TestCase):
             self.assertEqual(changed.read_text(), "original source")
             self.assertGreater(changed.stat().st_mtime_ns, 2_000_000_000)
             self.assertEqual(stable.stat().st_mtime_ns, 1_000_000_000)
+
+    def test_mingw_uses_the_selected_cpython_import_library_and_runtime(self):
+        options = build_lldb.configure(
+            Path("source"),
+            Path("build"),
+            Path("sdk/lldb"),
+            Path("sdk/llvm"),
+            sys.executable,
+            "x86_64-pc-windows-gnullvm",
+            build_lldb.RELEASE,
+            "clang.exe",
+            "clang++.exe",
+        )
+        self.assertIn("-DLLDB_ENABLE_PYTHON_LIMITED_API=OFF", options)
+        dll = f"python{sys.version_info.major}{sys.version_info.minor}.dll"
+        self.assertIn(f"-DLLDB_PYTHON_RUNTIME_LIBRARY_BUILD_PATH={dll}", options)
 
     @unittest.skipUnless(platform.system() == "Linux", "Linux loader paths")
     def test_installed_rpath_locates_the_selected_python_library(self):
