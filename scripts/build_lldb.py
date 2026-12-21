@@ -120,7 +120,9 @@ def configure(source, build, prefix, llvm, python, host, release, cc, cxx):
                 "CMAKE_AR": (Path(cc).parent / "llvm-ar.exe").as_posix(),
                 "CMAKE_RANLIB": (Path(cc).parent / "llvm-ranlib.exe").as_posix(),
                 "LLVM_USE_LINKER": "lld",
-                "LLDB_ENABLE_PYTHON_LIMITED_API": "ON",
+                # LLDB 23 relies on MSVC pragma autolinking for the limited API.
+                # MinGW needs the explicit import library for the bundled CPython.
+                "LLDB_ENABLE_PYTHON_LIMITED_API": "OFF",
                 "LLDB_PYTHON_EXT_SUFFIX": ".pyd",
             }
         )
