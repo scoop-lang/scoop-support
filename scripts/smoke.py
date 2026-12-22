@@ -12,6 +12,7 @@ from pathlib import Path
 
 from build_llvm import VERSION, host_tools
 from build_support import ROOT
+from check_backend import check_native_pdb
 from download_support import download_directory
 from inputs import wasi_test_sdk
 from target_catalog import (
@@ -170,6 +171,7 @@ def check(dist, host, root):
     if not any(line.startswith("lldb version " + VERSION) for line in result.splitlines()):
         raise ValueError(f"LLDB Python failed: {result}")
     print(result)
+    check_native_pdb(llvm, lldb, env, root)
     for target in host["targets"]:
         prefix = unpack(dist, "target-" + target, root / target)
         libraries = []

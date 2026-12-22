@@ -1,8 +1,9 @@
-"""Exercise the original WinEH and SelectionDAG reproducers on every host."""
+"""Exercise WinEH, SelectionDAG and NativePDB on every host."""
 
 import os
 import re
 import subprocess
+from pathlib import Path
 
 
 def check_codegen(source, prefix):
@@ -37,3 +38,55 @@ def check_codegen(source, prefix):
         r"DBG_VALUE %fixed-stack\.\d+, \$noreg, [^\n]*DIExpression\(DW_OP_deref\)", mir
     ):
         raise ValueError("byval address would be dereferenced twice")
+
+
+def check_native_pdb(llvm, lldb, env, root):
+    suffix = ".exe" if os.name == "nt" else ""
+    source = Path(__file__).parent / "tests/nativepdb-gaps.ll"
+    subprocess.run(
+        [
+            llvm / "bin" / ("llc" + suffix),
+            "-mtriple=x86_64-windows-msvc",
+            "-O0",
+            "-fast-isel=false",
+            "-filetype=obj",
+            source.resolve(),
+            "-o",
+            "gaps.obj",
+        ],
+        cwd=root,
+        env=env,
+        check=True,
+    )
+    subprocess.run(
+        [
+            llvm / "bin" / ("lld-link" + suffix),
+            "-entry:main",
+            "-subsystem:console",
+            "-nodefaultlib",
+            "-debug",
+            "-base:0x140000000",
+            "-out:gaps.exe",
+            "gaps.obj",
+        ],
+        cwd=root,
+        env=env,
+        check=True,
+    )
+    # .text starts at RVA 0x1000. The second gap is the fourth nop
+    # following a three-byte mov, with a live location on each side.
+    for offset in (5, 6, 7):
+        output = subprocess.check_output(
+            [
+                lldb / "bin" / ("lldb" + suffix),
+                "--batch",
+                root / "gaps.exe",
+                "-o",
+                f"image lookup -va {0x140001000 + offset:#x}",
+            ],
+            env=env,
+            text=True,
+            timeout=60,
+        )
+        if ('name = "tracked"' in output) != (offset != 6):
+            raise ValueError(f"Incorrect NativePDB location at main+{offset}: {output}")

@@ -38,6 +38,9 @@ tools. `scripts/build_lldb.py` builds Python-enabled LLDB and applies
 `patches/lldb-scoop-source-names.patch` to its own source copy. This local
 compatibility patch preserves Scoop source names without dropping exact linkage
 names. The patch also covers PDB selection and Linux thread-local variables.
+NativePDB resolves every CodeView location gap relative to the start of
+its definition range. Advancing the base per gap let stopped callers show
+a managed reference from before the last moving collection.
 
 LLVM 23's DWARF parser already distinguishes a source function name from an
 unmangled linkage name. Its POSIX loader also handles the AArch64 glibc DTV
