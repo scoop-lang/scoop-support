@@ -100,6 +100,8 @@ def configure(source, build, prefix, llvm, python, host, release, cc, cxx):
         "LLVM_APPEND_VC_REV": "OFF",
         "LLDB_INCLUDE_TESTS": "OFF",
         "LLDB_ENABLE_PYTHON": "ON",
+        # Keep the Python extension in liblldb in the relocated SDK.
+        "LLDB_ENABLE_DYNAMIC_SCRIPTINTERPRETERS": "OFF",
         "LLDB_EMBED_PYTHON_HOME": "OFF",
         "Python3_EXECUTABLE": Path(python).as_posix(),
         "LLDB_ENABLE_LUA": "OFF",
@@ -118,7 +120,15 @@ def configure(source, build, prefix, llvm, python, host, release, cc, cxx):
                 "CMAKE_AR": (Path(cc).parent / "llvm-ar.exe").as_posix(),
                 "CMAKE_RANLIB": (Path(cc).parent / "llvm-ranlib.exe").as_posix(),
                 "LLVM_USE_LINKER": "lld",
-                "LLDB_ENABLE_PYTHON_LIMITED_API": "ON",
+                # LLDB 23 relies on MSVC pragma autolinking for the limited API.
+                # MinGW needs the explicit import library for the bundled CPython.
+                "LLDB_ENABLE_PYTHON_LIMITED_API": "OFF",
+                # MinGW guesses libpython3.13.dll, but our Windows SDK uses
+                # python.org's CPython. Keep the DLL name relocatable.
+                "LLDB_PYTHON_RUNTIME_LIBRARY_BUILD_PATH": subprocess.check_output(
+                    [python, "-c", "import sys; print('python%d%d.dll' % sys.version_info[:2])"],
+                    text=True,
+                ).strip(),
                 "LLDB_PYTHON_EXT_SUFFIX": ".pyd",
             }
         )
@@ -249,7 +259,8 @@ def main():
         check=True,
     )
     if darwin:
-        # CMake adjusts the installed rpath after signing the build-tree helper.
+        # CMake adjusts installed rpaths after signing the build-tree executables.
+        subprocess.run(["codesign", "--force", "--sign", "-", str(prefix / "bin/lldb")], check=True)
         subprocess.run(
             [
                 "codesign",

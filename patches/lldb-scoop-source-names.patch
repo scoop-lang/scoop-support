@@ -1,69 +1,3 @@
---- a/lldb/source/Plugins/SymbolFile/DWARF/DWARFASTParserClang.cpp
-+++ b/lldb/source/Plugins/SymbolFile/DWARF/DWARFASTParserClang.cpp
-@@ -2535,9 +2535,17 @@
-                                decl_line, decl_column, call_file, call_line,
-                                call_column, &frame_base)) {
-     Mangled func_name;
--    if (mangled)
--      func_name.SetValue(ConstString(mangled));
--    else if ((die.GetParent().Tag() == DW_TAG_compile_unit ||
-+    if (mangled) {
-+      const char *producer = die.GetCU()->GetUnitDIEOnly().GetAttributeValueAsString(
-+          DW_AT_producer, "");
-+      if (name && llvm::StringRef(producer).starts_with("scoopc")) {
-+        // Scoop's source display name and exact linkage identity are distinct.
-+        func_name.SetMangledName(ConstString(mangled));
-+        func_name.SetDemangledName(ConstString(name));
-+      } else {
-+        func_name.SetValue(ConstString(mangled));
-+      }
-+    } else if ((die.GetParent().Tag() == DW_TAG_compile_unit ||
-               die.GetParent().Tag() == DW_TAG_partial_unit) &&
-              Language::LanguageIsCPlusPlus(
-                  SymbolFileDWARF::GetLanguage(*die.GetCU())) &&
---- a/lldb/source/Target/StackFrame.cpp
-+++ b/lldb/source/Target/StackFrame.cpp
-@@ -471,5 +471,25 @@
-         m_variable_list_sp->AddVariables(global_variable_list_sp.get());
-       else
-         m_variable_list_sp = global_variable_list_sp;
-+      // Scoop keeps each callable and static definition in a separate CU.
-+      // Reuse this frame's context so TLS is read from the selected thread.
-+      GetSymbolContext(eSymbolContextFunction | eSymbolContextModule);
-+      if (m_sc.function && m_sc.module_sp &&
-+          m_sc.function->GetMangled()
-+              .GetMangledName()
-+              .GetStringRef()
-+              .starts_with("scoop$1$")) {
-+        SymbolContextList units;
-+        m_sc.module_sp->FindCompileUnits(m_sc.comp_unit->GetPrimaryFile(),
-+                                         units);
-+        for (size_t index = 0; index < units.GetSize(); ++index) {
-+          SymbolContext unit;
-+          if (units.GetContextAtIndex(index, unit) && unit.comp_unit &&
-+              unit.comp_unit != m_sc.comp_unit) {
-+            auto variables = unit.comp_unit->GetVariableList(true);
-+            m_variable_list_sp->AddVariables(variables.get());
-+          }
-+        }
-+      }
-     }
-   }
---- a/lldb/source/Symbol/Variable.cpp
-+++ b/lldb/source/Symbol/Variable.cpp
-@@ -49,6 +49,11 @@
-       m_owner_scope(context), m_scope_range(scope_range),
-       m_declaration(decl_ptr), m_location_list(location_list), m_external(external),
-       m_artificial(artificial), m_loc_is_const_data(location_is_constant_data),
--      m_static_member(static_member) {}
-+      m_static_member(static_member) {
-+  if (mangled && llvm::StringRef(mangled).starts_with("scoop$1$")) {
-+    m_mangled.SetMangledName(ConstString(mangled));
-+    m_mangled.SetDemangledName(m_name);
-+  }
-+}
-
- Variable::~Variable() = default;
 --- a/lldb/source/Plugins/DynamicLoader/POSIX-DYLD/CMakeLists.txt
 +++ b/lldb/source/Plugins/DynamicLoader/POSIX-DYLD/CMakeLists.txt
 @@ -12,4 +12,5 @@
@@ -74,26 +8,18 @@
    )
 --- a/lldb/source/Plugins/DynamicLoader/POSIX-DYLD/DynamicLoaderPOSIXDYLD.cpp
 +++ b/lldb/source/Plugins/DynamicLoader/POSIX-DYLD/DynamicLoaderPOSIXDYLD.cpp
-@@ -9,6 +9,7 @@
- // Main header include
- #include "DynamicLoaderPOSIXDYLD.h"
-
-+#include "Plugins/ObjectFile/ELF/ObjectFileELF.h"
- #include "lldb/Breakpoint/BreakpointLocation.h"
- #include "lldb/Core/Debugger.h"
- #include "lldb/Core/Module.h"
-@@ -26,6 +27,7 @@
- #include "lldb/Utility/LLDBLog.h"
+@@ -29,6 +29,7 @@
  #include "lldb/Utility/Log.h"
  #include "lldb/Utility/ProcessInfo.h"
+ #include "llvm/BinaryFormat/ELF.h"
 +#include "llvm/Support/MathExtras.h"
  #include "llvm/Support/ThreadPool.h"
-
+ 
  #include <memory>
-@@ -794,10 +796,60 @@
-   return m_entry_point;
+@@ -836,10 +837,60 @@
+   return LLDB_INVALID_ADDRESS;
  }
-
+ 
 +static addr_t GetStaticTLSAddress(Process &process, const ModuleSP &module,
 +                                  Thread &thread, addr_t offset) {
 +  Target &target = process.GetTarget();
@@ -151,153 +77,6 @@
    Log *log = GetLog(LLDBLog::DynamicLoader);
    std::optional<addr_t> link_map_addr_opt = GetLoadedModuleLinkAddr(module_sp);
    if (!link_map_addr_opt.has_value()) {
-@@ -847,7 +899,13 @@
-   }
- 
-   // Lookup the DTV structure for this thread.
--  addr_t dtv_ptr = tp + metadata.dtv_offset;
-+  const llvm::Triple &triple = module_sp->GetArchitecture().GetTriple();
-+  // AArch64 glibc places struct pthread below TP. Its DTV pointer is the
-+  // first word at TP, not pthread_dtvp bytes beyond it.
-+  addr_t dtv_ptr =
-+      triple.isOSLinux() && triple.getArch() == llvm::Triple::aarch64
-+          ? tp
-+          : tp + metadata.dtv_offset;
-   addr_t dtv = ReadPointer(dtv_ptr);
-   if (dtv == LLDB_INVALID_ADDRESS) {
-     LLDB_LOGF(log, "GetThreadLocalData error: fail to read dtv");
---- a/lldb/source/Plugins/SymbolFile/DWARF/ManualDWARFIndex.cpp
-+++ b/lldb/source/Plugins/SymbolFile/DWARF/ManualDWARFIndex.cpp
-@@ -335,7 +335,11 @@
-           else
-             set.function_basenames.Insert(ConstString(name), ref);
-
--          if (!is_method && !mangled_cstr && !is_objc_method)
-+          // Scoop uses the C view with a separate exact linkage identity.
-+          // DW_AT_name still names the full source callable for breakpoints.
-+          bool is_scoop = mangled_cstr &&
-+                          llvm::StringRef(mangled_cstr).starts_with("scoop$1$");
-+          if (!is_method && (!mangled_cstr || is_scoop) && !is_objc_method)
-             set.function_fullnames.Insert(ConstString(name), ref);
-         }
-         if (mangled_cstr) {
---- a/lldb/source/Plugins/SymbolFile/DWARF/DWARFIndex.cpp
-+++ b/lldb/source/Plugins/SymbolFile/DWARF/DWARFIndex.cpp
-@@ -30,11 +30,15 @@
-     llvm::function_ref<IterationAction(DWARFDIE die)> callback) {
-   llvm::StringRef name = lookup_info.GetLookupName().GetStringRef();
-   FunctionNameType name_type_mask = lookup_info.GetNameTypeMask();
-+  const char *mangled_name = die.GetMangledName();
-+  bool is_scoop = mangled_name &&
-+                  llvm::StringRef(mangled_name).starts_with("scoop$1$");
-
-   if (!(name_type_mask & eFunctionNameTypeFull)) {
-     ConstString name_to_match_against;
-     if (const char *mangled_die_name = die.GetMangledName()) {
--      name_to_match_against = ConstString(mangled_die_name);
-+      name_to_match_against =
-+          ConstString(is_scoop ? die.GetName() : mangled_die_name);
-     } else {
-       SymbolFileDWARF *symbols = die.GetDWARF();
-       if (ConstString demangled_die_name =
-@@ -60,7 +64,8 @@
-     return IterationAction::Continue;
-
-   // In case of a full match, we just insert everything we find.
--  if (name_type_mask & eFunctionNameTypeFull && die.GetMangledName() == name)
-+  if (name_type_mask & eFunctionNameTypeFull &&
-+      (mangled_name == name || (is_scoop && die.GetName() == name)))
-     return callback(die);
-
-   // If looking for ObjC selectors, we need to also check if the name is a
---- a/lldb/source/Plugins/SymbolFile/NativePDB/SymbolFileNativePDB.cpp
-+++ b/lldb/source/Plugins/SymbolFile/NativePDB/SymbolFileNativePDB.cpp
-@@ -573,6 +573,10 @@
-   std::optional<llvm::StringRef> mangled_opt = FindMangledSymbol(
-       SegmentOffset(proc.Segment, proc.CodeOffset), proc.FunctionType);
-   Mangled mangled(mangled_opt.value_or(proc.Name));
-+  if (mangled_opt && mangled_opt->starts_with("scoop$1$")) {
-+    mangled.SetMangledName(ConstString(*mangled_opt));
-+    mangled.SetDemangledName(ConstString(proc.Name));
-+  }
- 
-   FunctionSP func_sp = std::make_shared<Function>(
-       &comp_unit, toOpaqueUid(func_id), toOpaqueUid(sig_id), mangled,
-@@ -1027,7 +1031,9 @@
- 
-   ModuleSP module_sp = GetObjectFile()->GetModule();
-   DWARFExpressionList location(
--      module_sp, MakeGlobalLocationExpression(section, offset, module_sp),
-+      module_sp, MakeGlobalLocationExpression(
-+                     section, offset, module_sp,
-+                     scope == eValueTypeVariableThreadLocal),
-       nullptr);
- 
-   std::string global_name("::");
-@@ -1943,7 +1949,7 @@
-         llvm::cantFail(SymbolDeserializer::deserializeAs<PublicSym32>(sym));
-     // We only care about mangled names - if the name isn't mangled, it's
-     // already in the full name map.
--    if (!Mangled::IsMangledName(pub.Name))
-+    if (!Mangled::IsMangledName(pub.Name) && !pub.Name.starts_with("scoop$1$"))
-       continue;
- 
-     // Check if this symbol is for one of our functions.
---- a/lldb/source/Plugins/SymbolFile/NativePDB/UdtRecordCompleter.cpp
-+++ b/lldb/source/Plugins/SymbolFile/NativePDB/UdtRecordCompleter.cpp
-@@ -284,8 +284,8 @@
-   lldb::AccessType access = TranslateMemberAccess(data_member.getAccess());
-   size_t field_size =
-       bitfield_width ? bitfield_width : GetSizeOfType(ti, m_index.tpi()) * 8;
--  if (field_size == 0)
--    return Error::success();
-+  // Valid zero-sized records and trailing arrays still describe fields.
-+  // Preserve their type and offset without adding storage to the record.
-   m_record.CollectMember(data_member.Name, offset, field_size, member_qt, access,
-                 bitfield_width);
-   return Error::success();
---- a/lldb/source/Plugins/SymbolFile/NativePDB/DWARFLocationExpression.h
-+++ b/lldb/source/Plugins/SymbolFile/NativePDB/DWARFLocationExpression.h
-@@ -43,7 +43,8 @@
-                                                 int32_t offset,
-                                                 lldb::ModuleSP module);
- DWARFExpression MakeGlobalLocationExpression(uint16_t section, uint32_t offset,
--                                             lldb::ModuleSP module);
-+                                             lldb::ModuleSP module,
-+                                             bool is_tls = false);
- DWARFExpression MakeConstantLocationExpression(
-     llvm::codeview::TypeIndex underlying_ti, llvm::pdb::TpiStream &tpi,
-     const llvm::APSInt &constant, lldb::ModuleSP module);
---- a/lldb/source/Plugins/SymbolFile/NativePDB/DWARFLocationExpression.cpp
-+++ b/lldb/source/Plugins/SymbolFile/NativePDB/DWARFLocationExpression.cpp
-@@ -202,13 +202,16 @@
- }
- 
- DWARFExpression lldb_private::npdb::MakeGlobalLocationExpression(
--    uint16_t section, uint32_t offset, ModuleSP module) {
-+    uint16_t section, uint32_t offset, ModuleSP module, bool is_tls) {
-   assert(section > 0);
-   assert(module);
- 
-   return MakeLocationExpressionInternal(
-       module, [&](Stream &stream, RegisterKind &register_kind) -> bool {
--        stream.PutHex8(llvm::dwarf::DW_OP_addr);
-+        stream.PutHex8(is_tls ? (stream.GetAddressByteSize() == 8
-+                                    ? llvm::dwarf::DW_OP_const8u
-+                                    : llvm::dwarf::DW_OP_const4u)
-+                             : llvm::dwarf::DW_OP_addr);
- 
-         SectionList *section_list = module->GetSectionList();
-         assert(section_list);
-@@ -219,6 +222,8 @@
- 
-         stream.PutMaxHex64(section_ptr->GetFileAddress() + offset,
-                            stream.GetAddressByteSize(), stream.GetByteOrder());
-+        if (is_tls)
-+          stream.PutHex8(llvm::dwarf::DW_OP_form_tls_address);
- 
-         return true;
-       });
 --- a/lldb/source/Plugins/Process/Windows/Common/NtStructures.h
 +++ b/lldb/source/Plugins/Process/Windows/Common/NtStructures.h
 @@ -15,7 +15,8 @@
@@ -310,25 +89,15 @@
    ULONG64 ProcessEnvironmentBlock;
    ULONG64 Reserved2[399];
    BYTE Reserved3[1952];
---- a/lldb/source/Plugins/Process/Windows/Common/TargetThreadWindows.h
-+++ b/lldb/source/Plugins/Process/Windows/Common/TargetThreadWindows.h
-@@ -35,6 +35,8 @@
-   CreateRegisterContextForFrame(StackFrame *frame) override;
-   bool CalculateStopInfo() override;
-   const char *GetName() override;
-+  lldb::addr_t GetThreadLocalData(const lldb::ModuleSP module,
-+                                lldb::addr_t tls_file_addr) override;
- 
-   Status DoResume();
- 
 --- a/lldb/source/Plugins/Process/Windows/Common/TargetThreadWindows.cpp
 +++ b/lldb/source/Plugins/Process/Windows/Common/TargetThreadWindows.cpp
-@@ -6,15 +6,19 @@
+@@ -6,16 +6,20 @@
  //
  //===----------------------------------------------------------------------===//
  
 +#include "lldb/Core/Module.h"
  #include "lldb/Host/HostInfo.h"
+ #include "lldb/Host/windows/LazyImport.h"
 +#include "lldb/Symbol/ObjectFile.h"
  #include "lldb/Target/Unwind.h"
  #include "lldb/Utility/LLDBLog.h"
@@ -343,11 +112,10 @@
  
  #if defined(__x86_64__) || defined(_M_AMD64)
  #include "x64/RegisterContextWindows_x64.h"
-@@ -202,3 +206,69 @@
+@@ -194,3 +198,68 @@
  
    return m_name.c_str();
  }
-+
 +
 +addr_t TargetThreadWindows::GetThreadLocalData(const ModuleSP module,
 +                                               addr_t tls_file_addr) {
@@ -413,9 +181,152 @@
 +    return LLDB_INVALID_ADDRESS;
 +  return storage + (tls_file_addr - start);
 +}
+--- a/lldb/source/Plugins/Process/Windows/Common/TargetThreadWindows.h
++++ b/lldb/source/Plugins/Process/Windows/Common/TargetThreadWindows.h
+@@ -33,6 +33,8 @@
+   CreateRegisterContextForFrame(StackFrame *frame) override;
+   bool CalculateStopInfo() override;
+   const char *GetName() override;
++  lldb::addr_t GetThreadLocalData(const lldb::ModuleSP module,
++                                lldb::addr_t tls_file_addr) override;
+ 
+   Status DoResume();
+ 
+--- a/lldb/source/Plugins/SymbolFile/DWARF/DWARFIndex.cpp
++++ b/lldb/source/Plugins/SymbolFile/DWARF/DWARFIndex.cpp
+@@ -30,11 +30,15 @@
+     llvm::function_ref<IterationAction(DWARFDIE die)> callback) {
+   llvm::StringRef name = lookup_info.GetLookupName().GetStringRef();
+   FunctionNameType name_type_mask = lookup_info.GetNameTypeMask();
++  const char *mangled_name = die.GetMangledName();
++  bool is_scoop = mangled_name &&
++                  llvm::StringRef(mangled_name).starts_with("scoop$1$");
+ 
+   if (!(name_type_mask & eFunctionNameTypeFull)) {
+     ConstString name_to_match_against;
+     if (const char *mangled_die_name = die.GetMangledName()) {
+-      name_to_match_against = ConstString(mangled_die_name);
++      name_to_match_against =
++          ConstString(is_scoop ? die.GetName() : mangled_die_name);
+     } else {
+       SymbolFileDWARF *symbols = die.GetDWARF();
+       if (ConstString demangled_die_name =
+@@ -60,7 +64,8 @@
+     return IterationAction::Continue;
+ 
+   // In case of a full match, we just insert everything we find.
+-  if (name_type_mask & eFunctionNameTypeFull && die.GetMangledName() == name)
++  if (name_type_mask & eFunctionNameTypeFull &&
++      (mangled_name == name || (is_scoop && die.GetName() == name)))
+     return callback(die);
+ 
+   // If looking for ObjC selectors, we need to also check if the name is a
+--- a/lldb/source/Plugins/SymbolFile/DWARF/ManualDWARFIndex.cpp
++++ b/lldb/source/Plugins/SymbolFile/DWARF/ManualDWARFIndex.cpp
+@@ -335,7 +335,11 @@
+           else
+             set.function_basenames.Insert(ConstString(name), ref);
+ 
+-          if (!is_method && !mangled_cstr && !is_objc_method)
++          // Scoop uses the C view with a separate exact linkage identity.
++          // DW_AT_name still names the full source callable for breakpoints.
++          bool is_scoop = mangled_cstr &&
++                          llvm::StringRef(mangled_cstr).starts_with("scoop$1$");
++          if (!is_method && (!mangled_cstr || is_scoop) && !is_objc_method)
+             set.function_fullnames.Insert(ConstString(name), ref);
+         }
+         if (mangled_cstr) {
+--- a/lldb/source/Plugins/SymbolFile/NativePDB/DWARFLocationExpression.cpp
++++ b/lldb/source/Plugins/SymbolFile/NativePDB/DWARFLocationExpression.cpp
+@@ -256,13 +256,16 @@
+ }
+ 
+ DWARFExpression lldb_private::npdb::MakeGlobalLocationExpression(
+-    uint16_t section, uint32_t offset, ModuleSP module) {
++    uint16_t section, uint32_t offset, ModuleSP module, bool is_tls) {
+   assert(section > 0);
+   assert(module);
+ 
+   return MakeLocationExpressionInternal(
+       module, [&](Stream &stream, RegisterKind &register_kind) -> bool {
+-        stream.PutHex8(llvm::dwarf::DW_OP_addr);
++        stream.PutHex8(is_tls ? (module->GetArchitecture().GetAddressByteSize() == 8
++                                    ? llvm::dwarf::DW_OP_const8u
++                                    : llvm::dwarf::DW_OP_const4u)
++                             : llvm::dwarf::DW_OP_addr);
+ 
+         SectionList *section_list = module->GetSectionList();
+         assert(section_list);
+@@ -274,6 +277,8 @@
+         const ArchSpec &arch = module->GetArchitecture();
+         stream.PutMaxHex64(section_ptr->GetFileAddress() + offset,
+                            arch.GetAddressByteSize(), arch.GetByteOrder());
++        if (is_tls)
++          stream.PutHex8(llvm::dwarf::DW_OP_form_tls_address);
+ 
+         return true;
+       });
+--- a/lldb/source/Plugins/SymbolFile/NativePDB/DWARFLocationExpression.h
++++ b/lldb/source/Plugins/SymbolFile/NativePDB/DWARFLocationExpression.h
+@@ -52,7 +52,8 @@
+                                      int32_t offset, int32_t offset_in_udt,
+                                      lldb::ModuleSP module);
+ DWARFExpression MakeGlobalLocationExpression(uint16_t section, uint32_t offset,
+-                                             lldb::ModuleSP module);
++                                             lldb::ModuleSP module,
++                                             bool is_tls = false);
+ llvm::Expected<DWARFExpression> MakeConstantLocationExpression(
+     llvm::codeview::TypeIndex underlying_ti, llvm::pdb::TpiStream &tpi,
+     const llvm::APSInt &constant, lldb::ModuleSP module);
+--- a/lldb/source/Plugins/SymbolFile/NativePDB/SymbolFileNativePDB.cpp
++++ b/lldb/source/Plugins/SymbolFile/NativePDB/SymbolFileNativePDB.cpp
+@@ -587,6 +587,10 @@
+   std::optional<llvm::StringRef> mangled_opt = FindMangledSymbol(
+       SegmentOffset(proc.Segment, proc.CodeOffset), proc.FunctionType);
+   Mangled mangled(mangled_opt.value_or(proc.Name));
++  if (mangled_opt && mangled_opt->starts_with("scoop$1$")) {
++    mangled.SetMangledName(ConstString(*mangled_opt));
++    mangled.SetDemangledName(ConstString(proc.Name));
++  }
+ 
+   FunctionSP func_sp = std::make_shared<Function>(
+       &comp_unit, toOpaqueUid(func_id), toOpaqueUid(sig_id), mangled,
+@@ -1103,7 +1107,9 @@
+ 
+   ModuleSP module_sp = GetObjectFile()->GetModule();
+   DWARFExpressionList location(
+-      module_sp, MakeGlobalLocationExpression(section, offset, module_sp),
++      module_sp, MakeGlobalLocationExpression(
++                     section, offset, module_sp,
++                     scope == eValueTypeVariableThreadLocal),
+       nullptr);
+ 
+   std::string global_name("::");
+@@ -2100,7 +2106,7 @@
+     PublicSym32 pub = std::move(*pub_or_err);
+     // We only care about mangled names - if the name isn't mangled, it's
+     // already in the full name map.
+-    if (!Mangled::IsMangledName(pub.Name))
++    if (!Mangled::IsMangledName(pub.Name) && !pub.Name.starts_with("scoop$1$"))
+       continue;
+ 
+     // Check if this symbol is for one of our functions.
+--- a/lldb/source/Plugins/SymbolFile/NativePDB/UdtRecordCompleter.cpp
++++ b/lldb/source/Plugins/SymbolFile/NativePDB/UdtRecordCompleter.cpp
+@@ -286,8 +286,8 @@
+   lldb::AccessType access = TranslateMemberAccess(data_member.getAccess());
+   size_t field_size =
+       bitfield_width ? bitfield_width : GetSizeOfType(ti, m_index.tpi()) * 8;
+-  if (field_size == 0)
+-    return Error::success();
++  // Valid zero-sized records and trailing arrays still describe fields.
++  // Preserve their type and offset without adding storage to the record.
+   m_record.CollectMember(data_member.Name, offset, field_size, member_qt, access,
+                 bitfield_width);
+   return Error::success();
 --- a/lldb/source/Symbol/SymbolFile.cpp
 +++ b/lldb/source/Symbol/SymbolFile.cpp
-@@ -58,6 +58,9 @@
+@@ -59,18 +59,26 @@
      // iterate over all of them to find the best one for the job.
  
      uint32_t best_symfile_abilities = 0;
@@ -423,9 +334,8 @@
 +    // Keep looking for a matching PDB before selecting those CRT-only units.
 +    const bool prefer_pdb = objfile_sp->GetPluginName() == "pe-coff";
  
-     SymbolFileCreateInstance create_callback;
-     for (uint32_t idx = 0;
-@@ -68,12 +71,17 @@
+     for (auto create_callback : PluginManager::GetSymbolFileCreateCallbacks()) {
+       std::unique_ptr<SymbolFile> curr_symfile_up(create_callback(objfile_sp));
  
        if (curr_symfile_up) {
          const uint32_t sym_file_abilities = curr_symfile_up->GetAbilities();
@@ -447,3 +357,45 @@
              break;
          }
        }
+--- a/lldb/source/Symbol/Variable.cpp
++++ b/lldb/source/Symbol/Variable.cpp
+@@ -53,6 +53,10 @@
+       m_external(external), m_artificial(artificial),
+       m_loc_is_const_data(location_is_constant_data),
+       m_static_member(static_member), m_tag_offset(tag_offset) {
++  if (mangled && llvm::StringRef(mangled).starts_with("scoop$1$")) {
++    m_mangled.SetMangledName(ConstString(mangled));
++    m_mangled.SetDemangledName(m_name);
++  }
+ #ifndef NDEBUG
+   if (TestingProperties::GetGlobalTestingProperties()
+           .GetInjectVarLocListError())
+--- a/lldb/source/Target/StackFrame.cpp
++++ b/lldb/source/Target/StackFrame.cpp
+@@ -475,6 +475,26 @@
+         m_variable_list_sp->AddVariables(global_variable_list_sp.get());
+       else
+         m_variable_list_sp = global_variable_list_sp;
++      // Scoop keeps each callable and static definition in a separate CU.
++      // Reuse this frame's context so TLS is read from the selected thread.
++      GetSymbolContext(eSymbolContextFunction | eSymbolContextModule);
++      if (m_sc.function && m_sc.module_sp &&
++          m_sc.function->GetMangled()
++              .GetMangledName()
++              .GetStringRef()
++              .starts_with("scoop$1$")) {
++        SymbolContextList units;
++        m_sc.module_sp->FindCompileUnits(m_sc.comp_unit->GetPrimaryFile(),
++                                         units);
++        for (size_t index = 0; index < units.GetSize(); ++index) {
++          SymbolContext unit;
++          if (units.GetContextAtIndex(index, unit) && unit.comp_unit &&
++              unit.comp_unit != m_sc.comp_unit) {
++            auto variables = unit.comp_unit->GetVariableList(true);
++            m_variable_list_sp->AddVariables(variables.get());
++          }
++        }
++      }
+     }
+   }
+ 

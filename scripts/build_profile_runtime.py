@@ -79,7 +79,7 @@ def prepare(args, build, output):
             raise FileNotFoundError(f"Required build tool not found: {name}")
         tools.append(Path(tool))
     if microsoft:
-        # LLVM 22 forces /MT in this directory. Scoop's MSVC target uses /MD.
+        # LLVM 23 forces /MT in this directory. Scoop's MSVC target uses /MD.
         # Patch only the private build input, keeping the supplied source intact.
         overlay = build / "source"
         if overlay.exists():
