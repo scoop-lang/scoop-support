@@ -28,16 +28,22 @@ def check_codegen(source, prefix):
         )
         if not re.search(r"EH_LABEL[^\n]*\n\s*(%\d+):\w+ = COPY[^\n]*\n\s*DBG_VALUE \1,", mir):
             raise ValueError(f"{triple}: exception entry skipped the PHI copy")
-    mir = compile_ir(
-        "DebugInfo/AArch64/byval-dbg-value-address.ll",
-        "aarch64-apple-darwin",
-        *dag,
-        "-stop-after=finalize-isel",
-    )
-    if not re.search(
-        r"DBG_VALUE %fixed-stack\.\d+, \$noreg, [^\n]*DIExpression\(DW_OP_deref\)", mir
-    ):
-        raise ValueError("byval address would be dereferenced twice")
+    for triple in ("aarch64-apple-darwin", "x86_64-apple-darwin"):
+        for fast in ("true", "false"):
+            mir = compile_ir(
+                "DebugInfo/AArch64/byval-dbg-value-address.ll",
+                triple,
+                "-O0",
+                "-global-isel=false",
+                "-fast-isel=" + fast,
+                "-stop-after=finalize-isel",
+            )
+            # The entry poll and its continuation exercise DAG fallback and FastISel.
+            locations = re.findall(
+                r"DBG_VALUE %fixed-stack\.\d+, \$noreg, !\d+, !DIExpression\(DW_OP_deref\)", mir
+            )
+            if len(locations) != 2:
+                raise ValueError(f"{triple} FastISel={fast}: incorrect byval stack location")
 
 
 def check_native_pdb(llvm, lldb, env, root):

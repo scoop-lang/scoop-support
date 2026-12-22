@@ -19,7 +19,9 @@ dSYM bundles; compiler DWARF and native TLS storage remain standard.
 `patches/llvm-byval-debug-values.patch` keeps a byval argument's fixed-stack
 address direct when lowering `dbg.value`. Its DWARF expression already accounts
 for dereferencing that address. This prevents AArch64 aggregate parameters from
-using their first field as an extra pointer; generated program code is unchanged.
+using their first field as an extra pointer. FastISel also uses the assigned
+frame index for a byval argument rather than a temporary address register
+that can expire at the first breakpoint. Generated instructions are unchanged.
 
 `patches/llvm-landingpad-debug-values.patch` places SelectionDAG's leading debug
 values after machine block labels. PHI elimination can then put its destination
