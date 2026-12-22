@@ -1,6 +1,43 @@
+--- a/llvm/lib/CodeGen/SelectionDAG/FastISel.cpp
++++ b/llvm/lib/CodeGen/SelectionDAG/FastISel.cpp
+@@ -1284,6 +1284,17 @@
+                          "couldn't find a physical register\n");
+     return false;
+   }
++  if (auto *Arg = dyn_cast<Argument>(V); Arg && Arg->hasByValAttr()) {
++    // A byval address stays in its fixed argument slot, even when FastISel
++    // computes a temporary register for an ordinary use of the address.
++    int FI = FuncInfo.getArgumentFrameIndex(Arg);
++    if (FI != std::numeric_limits<int>::max()) {
++      MachineOperand FrameIndexOp = MachineOperand::CreateFI(FI);
++      BuildMI(*FuncInfo.MBB, FuncInfo.InsertPt, DL, II, /*IsIndirect=*/false,
++              FrameIndexOp, Var, Expr);
++      return true;
++    }
++  }
+   if (auto SI = FuncInfo.StaticAllocaMap.find(dyn_cast<AllocaInst>(V));
+       SI != FuncInfo.StaticAllocaMap.end()) {
+     MachineOperand FrameIndexOp = MachineOperand::CreateFI(SI->second);
 --- a/llvm/lib/CodeGen/SelectionDAG/SelectionDAGBuilder.cpp
 +++ b/llvm/lib/CodeGen/SelectionDAG/SelectionDAGBuilder.cpp
-@@ -6365,9 +6365,14 @@
+@@ -1662,6 +1662,16 @@
+       auto SI = FuncInfo.StaticAllocaMap.find(AI);
+       if (SI != FuncInfo.StaticAllocaMap.end()) {
+         LocationOps.emplace_back(SDDbgOperand::fromFrameIdx(SI->second));
++        continue;
++      }
++    }
++
++    // FastISel can hand the block back to SelectionDAG after lowering
++    // arguments. The byval frame index survives even if its node does not.
++    if (auto *Arg = dyn_cast<Argument>(V); Arg && Arg->hasByValAttr()) {
++      int FI = FuncInfo.getArgumentFrameIndex(Arg);
++      if (FI != std::numeric_limits<int>::max()) {
++        LocationOps.emplace_back(SDDbgOperand::fromFrameIdx(FI));
+         continue;
+       }
+     }
+@@ -6365,9 +6375,14 @@
  
    if (Op->isReg())
      NewMI = MakeVRegDbgValue(Op->getReg(), Expr, IsIndirect);
@@ -20,7 +57,7 @@
    FuncInfo.ArgDbgValues.push_back(NewMI);
 --- /dev/null
 +++ b/llvm/test/DebugInfo/AArch64/byval-dbg-value-address.ll
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,47 @@
 +; RUN: llc -mtriple=aarch64-apple-darwin -O0 -global-isel=false -fast-isel=false -filetype=obj %s -o %t
 +; RUN: llvm-dwarfdump --name record %t | FileCheck %s
 +;
@@ -32,11 +69,19 @@
 +%Record = type { i64, i64, i64 }
 +
 +declare void @use(ptr)
++@phase = external global i32
 +
 +define i64 @value(ptr byval(%Record) align 8 %record) #0 !dbg !5 {
 +entry:
 +  #dbg_value(ptr %record, !10, !DIExpression(DW_OP_deref), !11)
++  %phase = load atomic i32, ptr @phase acquire, align 4, !dbg !11
++  %running = icmp eq i32 %phase, 0, !dbg !11
++  br i1 %running, label %cont, label %slow, !dbg !11
++slow:
 +  call void @use(ptr %record), !dbg !11
++  br label %cont
++cont:
++  #dbg_value(ptr %record, !10, !DIExpression(DW_OP_deref), !11)
 +  %field = getelementptr inbounds %Record, ptr %record, i64 0, i32 1, !dbg !11
 +  %answer = load i64, ptr %field, align 8, !dbg !11
 +  ret i64 %answer, !dbg !12

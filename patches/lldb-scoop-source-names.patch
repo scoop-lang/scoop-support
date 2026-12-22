@@ -399,3 +399,48 @@
      }
    }
  
+--- a/lldb/source/Plugins/SymbolFile/NativePDB/PdbUtil.cpp
++++ b/lldb/source/Plugins/SymbolFile/NativePDB/PdbUtil.cpp
+@@ -30,27 +30,28 @@
+ using namespace llvm::codeview;
+ using namespace llvm::pdb;
+ 
+-// The returned range list is guaranteed to be sorted and no overlaps between
+-// adjacent ranges because fields in LocalVariableAddrGap are unsigned integers.
++// CodeView gap offsets are relative to the original definition range,
++// even when several gaps share one S_DEFRANGE record.
+ static Variable::RangeList
+ MakeRangeList(const PdbIndex &index, const LocalVariableAddrRange &range,
+               llvm::ArrayRef<LocalVariableAddrGap> gaps) {
+-  lldb::addr_t start =
++  const lldb::addr_t base =
+       index.MakeVirtualAddress(range.ISectStart, range.OffsetStart);
+-  if (start == LLDB_INVALID_ADDRESS)
++  if (base == LLDB_INVALID_ADDRESS)
+     return {};
+-  lldb::addr_t end = start + range.Range;
+ 
+   Variable::RangeList result;
+-  while (!gaps.empty()) {
+-    const LocalVariableAddrGap &gap = gaps.front();
+-    lldb::addr_t gap_start = start + gap.GapStartOffset;
+-    result.Append(start, gap_start - start);
+-    start = gap_start + gap.Range;
+-    gaps = gaps.drop_front();
+-  }
+-
+-  result.Append(start, end - start);
++  uint32_t offset = 0;
++  for (const LocalVariableAddrGap &gap : gaps) {
++    uint32_t next = uint32_t(gap.GapStartOffset) + gap.Range;
++    if (gap.GapStartOffset < offset || next > range.Range)
++      return {};
++    if (offset != gap.GapStartOffset)
++      result.Append(base + offset, gap.GapStartOffset - offset);
++    offset = next;
++  }
++  if (offset < range.Range)
++    result.Append(base + offset, range.Range - offset);
+   return result;
+ }
+ 

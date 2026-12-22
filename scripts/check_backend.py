@@ -1,8 +1,9 @@
-"""Exercise the original WinEH and SelectionDAG reproducers on every host."""
+"""Exercise WinEH, SelectionDAG and NativePDB on every host."""
 
 import os
 import re
 import subprocess
+from pathlib import Path
 
 
 def check_codegen(source, prefix):
@@ -27,13 +28,71 @@ def check_codegen(source, prefix):
         )
         if not re.search(r"EH_LABEL[^\n]*\n\s*(%\d+):\w+ = COPY[^\n]*\n\s*DBG_VALUE \1,", mir):
             raise ValueError(f"{triple}: exception entry skipped the PHI copy")
-    mir = compile_ir(
-        "DebugInfo/AArch64/byval-dbg-value-address.ll",
-        "aarch64-apple-darwin",
-        *dag,
-        "-stop-after=finalize-isel",
+    for triple in ("aarch64-apple-darwin", "x86_64-apple-darwin"):
+        for fast in ("true", "false"):
+            mir = compile_ir(
+                "DebugInfo/AArch64/byval-dbg-value-address.ll",
+                triple,
+                "-O0",
+                "-global-isel=false",
+                "-fast-isel=" + fast,
+                "-stop-after=finalize-isel",
+            )
+            # The entry poll and its continuation exercise DAG fallback and FastISel.
+            locations = re.findall(
+                r"DBG_VALUE %fixed-stack\.\d+, \$noreg, !\d+, !DIExpression\(DW_OP_deref\)", mir
+            )
+            if len(locations) != 2:
+                raise ValueError(f"{triple} FastISel={fast}: incorrect byval stack location")
+
+
+def check_native_pdb(llvm, lldb, env, root):
+    suffix = ".exe" if os.name == "nt" else ""
+    source = Path(__file__).parent / "tests/nativepdb-gaps.ll"
+    subprocess.run(
+        [
+            llvm / "bin" / ("llc" + suffix),
+            "-mtriple=x86_64-windows-msvc",
+            "-O0",
+            "-fast-isel=false",
+            "-filetype=obj",
+            source.resolve(),
+            "-o",
+            "gaps.obj",
+        ],
+        cwd=root,
+        env=env,
+        check=True,
     )
-    if not re.search(
-        r"DBG_VALUE %fixed-stack\.\d+, \$noreg, [^\n]*DIExpression\(DW_OP_deref\)", mir
-    ):
-        raise ValueError("byval address would be dereferenced twice")
+    subprocess.run(
+        [
+            llvm / "bin" / ("lld-link" + suffix),
+            "-entry:main",
+            "-subsystem:console",
+            "-nodefaultlib",
+            "-debug",
+            "-base:0x140000000",
+            "-out:gaps.exe",
+            "gaps.obj",
+        ],
+        cwd=root,
+        env=env,
+        check=True,
+    )
+    # .text starts at RVA 0x1000. The second gap is the fourth nop
+    # following a three-byte mov, with a live location on each side.
+    for offset in (5, 6, 7):
+        output = subprocess.check_output(
+            [
+                lldb / "bin" / ("lldb" + suffix),
+                "--batch",
+                root / "gaps.exe",
+                "-o",
+                f"image lookup -va {0x140001000 + offset:#x}",
+            ],
+            env=env,
+            text=True,
+            timeout=60,
+        )
+        if ('name = "tracked"' in output) != (offset != 6):
+            raise ValueError(f"Incorrect NativePDB location at main+{offset}: {output}")
